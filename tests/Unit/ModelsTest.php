@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Schema;
 use Linkxtr\Links\Contracts\LinkCacheContract;
 use Linkxtr\Links\Enums\DeviceType;
 use Linkxtr\Links\Enums\LinkStatus;
@@ -285,4 +287,121 @@ test('auto uuid generation works for campaign and pixel models when uuid is empt
         ->and($pixel->getAttributes()['uuid'])->toBeString()->not->toBeEmpty()
         ->and($presetCampaign->uuid)->toBe('11111111-1111-1111-1111-111111111111')
         ->and($presetPixel->uuid)->toBe('22222222-2222-2222-2222-222222222222');
+});
+
+test('campaign slugs are uniquely scoped per tenant including null tenant scope', function (): void {
+    expect(Schema::hasIndex('link_campaigns', 'uq_link_campaigns_tenant_slug', 'unique'))->toBeTrue()
+        ->and(Schema::hasIndex('link_campaigns', ['slug'], 'unique'))->toBeFalse();
+
+    $tenantOne = LinkCampaign::factory()->create([
+        'tenant_id' => 't1',
+        'name' => 'Tenant One Launch',
+        'slug' => 'q4-launch',
+    ]);
+
+    $tenantTwo = LinkCampaign::factory()->create([
+        'tenant_id' => 't2',
+        'name' => 'Tenant Two Launch',
+        'slug' => 'q4-launch',
+    ]);
+
+    $unscoped = LinkCampaign::factory()->create([
+        'tenant_id' => null,
+        'name' => 'Unscoped Launch',
+        'slug' => 'q4-launch',
+    ]);
+
+    expect($tenantOne->id)->not->toBe($tenantTwo->id)
+        ->and($unscoped->id)->not->toBe($tenantOne->id);
+
+    expect(static fn (): LinkCampaign => LinkCampaign::factory()->create([
+        'tenant_id' => 't1',
+        'slug' => 'q4-launch',
+    ]))->toThrow(UniqueConstraintViolationException::class);
+
+    $otherTenantOne = LinkCampaign::factory()->create([
+        'tenant_id' => 't1',
+        'slug' => 'other-slug',
+    ]);
+
+    expect(static fn (): bool => $otherTenantOne->update(['slug' => 'q4-launch']))
+        ->toThrow(UniqueConstraintViolationException::class);
+
+    $unscoped->update(['name' => 'Unscoped Launch Updated']);
+    expect($unscoped->refresh()->name)->toBe('Unscoped Launch Updated');
+
+    $caughtNullDuplicate = null;
+
+    try {
+        LinkCampaign::factory()->create([
+            'tenant_id' => null,
+            'name' => 'Duplicate Unscoped',
+            'slug' => 'q4-launch',
+        ]);
+    } catch (UniqueConstraintViolationException $uniqueConstraintViolationException) {
+        $caughtNullDuplicate = $uniqueConstraintViolationException;
+    }
+
+    expect($caughtNullDuplicate)->toBeInstanceOf(UniqueConstraintViolationException::class)
+        ->and($caughtNullDuplicate?->getConnectionName())->toBe($unscoped->getConnection()->getName())
+        ->and($caughtNullDuplicate?->getBindings())->toBe(['q4-launch'])
+        ->and($caughtNullDuplicate?->getSql())->toBe('select exists(select * from link_campaigns where tenant_id is null and slug = ?)')
+        ->and($caughtNullDuplicate?->getMessage())->toContain("Duplicate campaign slug 'q4-launch' for null tenant scope.");
+
+    $directNullDuplicate = null;
+
+    try {
+        (new LinkCampaign([
+            'name' => 'Direct Model Duplicate',
+            'slug' => 'q4-launch',
+        ]))->save();
+    } catch (UniqueConstraintViolationException $uniqueConstraintViolationException) {
+        $directNullDuplicate = $uniqueConstraintViolationException;
+    }
+
+    expect($directNullDuplicate)->toBeInstanceOf(UniqueConstraintViolationException::class)
+        ->and($directNullDuplicate?->getConnectionName())->toBe('default');
+
+    $otherUnscoped = LinkCampaign::factory()->create([
+        'tenant_id' => null,
+        'slug' => 'another-unscoped',
+    ]);
+
+    $caughtUpdateDuplicate = null;
+
+    try {
+        $otherUnscoped->update(['slug' => 'q4-launch']);
+    } catch (UniqueConstraintViolationException $uniqueConstraintViolationException) {
+        $caughtUpdateDuplicate = $uniqueConstraintViolationException;
+    }
+
+    expect($caughtUpdateDuplicate)->toBeInstanceOf(UniqueConstraintViolationException::class)
+        ->and($caughtUpdateDuplicate?->getConnectionName())->toBe($otherUnscoped->getConnection()->getName());
+
+    expect(static fn (): bool => $tenantOne->update(['tenant_id' => null]))
+        ->toThrow(UniqueConstraintViolationException::class);
+
+    $unscoped->delete();
+
+    expect(static fn (): LinkCampaign => LinkCampaign::factory()->create([
+        'tenant_id' => null,
+        'slug' => 'q4-launch',
+    ]))->toThrow(UniqueConstraintViolationException::class);
+
+    expect($unscoped->restore())->toBeTrue();
+
+    LinkCampaign::creating(static function (LinkCampaign $campaign): void {
+        if ($campaign->name === 'Filament Hook Tenant Campaign' && $campaign->getAttribute('tenant_id') === null) {
+            $campaign->tenant_id = 't3';
+        }
+    });
+
+    $hookedTenantCampaign = LinkCampaign::factory()->create([
+        'tenant_id' => null,
+        'name' => 'Filament Hook Tenant Campaign',
+        'slug' => 'q4-launch',
+    ]);
+
+    expect($hookedTenantCampaign->tenant_id)->toBe('t3')
+        ->and($hookedTenantCampaign->slug)->toBe('q4-launch');
 });

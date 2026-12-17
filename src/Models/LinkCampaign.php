@@ -10,10 +10,12 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use Linkxtr\Links\Database\Factories\LinkCampaignFactory;
 use Linkxtr\Links\Models\Concerns\HasOwnerRelation;
 use Linkxtr\Links\Models\Concerns\HasTenantScope;
+use PDOException;
 
 /**
  * @property int $id
@@ -134,5 +136,58 @@ final class LinkCampaign extends Model
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Enforce unscoped slug uniqueness before insert, after creating observers set tenant_id.
+     *
+     * @return array<mixed, mixed>
+     */
+    protected function getAttributesForInsert(): array
+    {
+        $this->assertUniqueNullTenantSlug();
+
+        return parent::getAttributesForInsert();
+    }
+
+    /**
+     * Enforce unscoped slug uniqueness before update, after updating observers run.
+     *
+     * @return array<string, mixed>
+     */
+    protected function getDirtyForUpdate(): array
+    {
+        $this->assertUniqueNullTenantSlug();
+
+        return parent::getDirtyForUpdate();
+    }
+
+    /**
+     * SQLite, MySQL, and PostgreSQL treat NULL values as distinct in composite unique indexes,
+     * so we enforce (tenant_id = NULL, slug) uniqueness in PHP to keep all drivers consistent.
+     */
+    private function assertUniqueNullTenantSlug(): void
+    {
+        if ($this->tenant_id !== null) {
+            return;
+        }
+
+        $query = self::withTrashed();
+
+        if ($this->exists) {
+            $query->whereKeyNot($this->getKey());
+        }
+
+        if ($query->whereNull('tenant_id')->where('slug', $this->slug)->exists()) {
+            $connectionName = $this->getConnectionName() ?? 'default';
+            $sql = "select exists(select * from {$this->getTable()} where tenant_id is null and slug = ?)";
+
+            throw new UniqueConstraintViolationException(
+                $connectionName,
+                $sql,
+                [$this->slug],
+                new PDOException("Duplicate campaign slug '{$this->slug}' for null tenant scope."),
+            );
+        }
     }
 }

@@ -23,7 +23,7 @@ Table names are configurable via `table_names` (defaults below). No dialect-spec
 | `owner_type` | String(255) | Yes | `null` | Composite Index (`idx_link_campaigns_owner`) |
 | `owner_id` | String(64) | Yes | `null` | Composite Index (`idx_link_campaigns_owner`) |
 | `name` | String(150) | No | — | — |
-| `slug` | String(100) | No | — | Unique |
+| `slug` | String(100) | No | — | Composite Unique (uq_link_campaigns_tenant_slug: tenant_id, slug) |
 | `description` | Text | Yes | `null` | — |
 | `utm_source` | String(100) | Yes | `null` | — |
 | `utm_medium` | String(100) | Yes | `null` | — |
@@ -32,6 +32,8 @@ Table names are configurable via `table_names` (defaults below). No dialect-spec
 | `starts_at` | Timestamp | Yes | `null` | — |
 | `ends_at` | Timestamp | Yes | `null` | — |
 | `created_at` / `updated_at` / `deleted_at` | Timestamp | Yes | `null` | Soft Deletes |
+
+> **Null-Tenant Uniqueness**: Because SQLite, MySQL, MariaDB, and PostgreSQL treat `NULL` values as distinct in composite unique indexes, implementations MUST enforce `(tenant_id IS NULL, slug)` uniqueness at the application layer so unscoped campaigns cannot duplicate slugs across dialects.
 
 ### 1.2 `links`
 | Column | Type | Nullable | Default | Index / Constraint |
