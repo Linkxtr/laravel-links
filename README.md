@@ -6,6 +6,7 @@
 [![Tests](https://img.shields.io/github/actions/workflow/status/Linkxtr/laravel-links/tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/Linkxtr/laravel-links/actions/workflows/tests.yml)
 [![Code Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen?style=flat-square)](https://github.com/Linkxtr/laravel-links)
 [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-level%20max-blue?style=flat-square)](https://github.com/Linkxtr/laravel-links)
+[![Plumb score](https://plumbphp.dev/badges/linkxtr/laravel-links/composite.svg)](https://plumbphp.dev/packages/linkxtr/laravel-links)
 [![License](https://img.shields.io/packagist/l/linkxtr/laravel-links.svg?style=flat-square)](https://packagist.org/packages/linkxtr/laravel-links)
 
 **`linkxtr/laravel-links`** turns any URL in your Laravel 12 or 13 application into a **trackable, campaign-aware, retargetable, privacy-safe short link** in under 2 minutes.
